@@ -1,0 +1,490 @@
+service: medical-appointments-v4
+frameworkVersion: '3'
+
+provider:
+  name: aws
+  runtime: nodejs18.x
+  stage: ${opt:stage, 'dev'}
+  region: ${opt:region, 'us-east-1'}
+  environment:
+    APPOINTMENTS_TABLE: ${self:service}-appointments-${self:provider.stage}
+    SNS_TOPIC_PE_ARN: !Ref AppointmentTopicPE
+    SNS_TOPIC_CL_ARN: !Ref AppointmentTopicCL
+    SQS_PE_URL: !Ref AppointmentQueuePE
+    SQS_CL_URL: !Ref AppointmentQueueCL
+    SQS_CONFIRMATION_URL: !Ref ConfirmationQueue
+    EVENT_BUS_NAME: medical-appointments-v4-event-bus-${self:provider.stage}
+    MYSQL_HOST_PE: medical-appointments-v4-mysql-pe-prod.cy16w0gw05bw.us-east-1.rds.amazonaws.com
+    MYSQL_DATABASE_PE: appointments_pe
+    MYSQL_USER_PE: admin
+    MYSQL_PASSWORD_PE: Admin123!
+    MYSQL_HOST_CL: medical-appointments-v4-mysql-cl-prod.cy16w0gw05bw.us-east-1.rds.amazonaws.com
+    MYSQL_DATABASE_CL: appointments_cl
+    MYSQL_USER_CL: admin
+    MYSQL_PASSWORD_CL: Admin123!
+
+  iamRoleStatements:
+    - Effect: Allow
+      Action:
+        - dynamodb:PutItem
+        - dynamodb:GetItem
+        - dynamodb:UpdateItem
+        - dynamodb:Query
+        - dynamodb:Scan
+      Resource:
+        - arn:aws:dynamodb:${self:provider.region}:*:table/${self:provider.environment.APPOINTMENTS_TABLE}
+        - arn:aws:dynamodb:${self:provider.region}:*:table/${self:provider.environment.APPOINTMENTS_TABLE}/index/*
+    - Effect: Allow
+      Action:
+        - sns:Publish
+      Resource:
+        - !Ref AppointmentTopicPE
+        - !Ref AppointmentTopicCL
+    - Effect: Allow
+      Action:
+        - sqs:SendMessage
+        - sqs:ReceiveMessage
+        - sqs:DeleteMessage
+        - sqs:GetQueueAttributes
+      Resource:
+        - !GetAtt AppointmentQueuePE.Arn
+        - !GetAtt AppointmentQueueCL.Arn
+        - !GetAtt ConfirmationQueue.Arn
+    - Effect: Allow
+      Action:
+        - events:PutEvents
+      Resource:
+        - arn:aws:events:${self:provider.region}:*:event-bus/${self:provider.environment.EVENT_BUS_NAME}
+    - Effect: Allow
+      Action:
+        - rds:DescribeDBInstances
+        - rds:DescribeDBClusters
+      Resource: "*"
+
+plugins:
+  - serverless-dotenv-plugin
+  - serverless-esbuild
+
+custom:
+  dotenv:
+    path: .env
+    include:
+      - MYSQL_HOST_PE
+      - MYSQL_DATABASE_PE
+      - MYSQL_USER_PE
+      - MYSQL_PASSWORD_PE
+      - MYSQL_HOST_CL
+      - MYSQL_DATABASE_CL
+      - MYSQL_USER_CL
+      - MYSQL_PASSWORD_CL
+      - LOG_LEVEL
+    exclude:
+      - AWS_REGION
+  
+  esbuild:
+    bundle: true
+    minify: false
+    sourcemap: true
+    exclude: ['aws-sdk']
+    target: 'node18'
+    platform: 'node'
+    concurrency: 10
+
+package:
+  patterns:
+    - '!node_modules/.bin/**'
+    - '!node_modules/@types/**'
+    - '!.dynamodb/**'
+    - '!.serverless/**'
+    - '!src/**'
+    - '!tsconfig.json'
+    - '!*.md'
+    - '!scripts/**'
+    - '!tests/**'
+    - '!coverage/**'
+    - '!.git/**'
+    - '!.vscode/**'
+    - '!.idea/**'
+    - '!dist/**'
+    - '!*.log'
+
+functions:
+  appointment:
+    handler: src/adapters/inbound/api_gateway/appointment.handler
+    events:
+      - http:
+          path: /appointments
+          method: post
+          cors: true
+      - http:
+          path: /appointments/insured/{insuredId}
+          method: get
+          cors: true
+      - sqs:
+          arn: !GetAtt ConfirmationQueue.Arn
+          batchSize: 10
+
+  appointmentPE:
+    handler: src/adapters/inbound/api_gateway/appointment-pe.handler
+    events:
+      - sqs:
+          arn: !GetAtt AppointmentQueuePE.Arn
+          batchSize: 10
+    environment:
+      COUNTRY: PE
+    timeout: 30
+
+  appointmentCL:
+    handler: src/adapters/inbound/api_gateway/appointment-cl.handler
+    events:
+      - sqs:
+          arn: !GetAtt AppointmentQueueCL.Arn
+          batchSize: 10
+    environment:
+      COUNTRY: CL
+    timeout: 30
+
+  health:
+    handler: src/adapters/inbound/api_gateway/health.handler
+    events:
+      - http:
+          path: /health
+          method: get
+          cors: true
+
+  swagger:
+    handler: src/adapters/inbound/api_gateway/swagger.handler
+    events:
+      - http:
+          path: /swagger
+          method: get
+          cors: true
+          response:
+            headers:
+              Content-Type: "'text/html'"
+
+
+resources:
+  Resources:
+    # DynamoDB Table
+    AppointmentsTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:provider.environment.APPOINTMENTS_TABLE}
+        AttributeDefinitions:
+          - AttributeName: appointmentId
+            AttributeType: S
+          - AttributeName: insuredId
+            AttributeType: S
+          - AttributeName: createdAt
+            AttributeType: S
+        KeySchema:
+          - AttributeName: appointmentId
+            KeyType: HASH
+        GlobalSecondaryIndexes:
+          - IndexName: insuredId-createdAt-index
+            KeySchema:
+              - AttributeName: insuredId
+                KeyType: HASH
+              - AttributeName: createdAt
+                KeyType: RANGE
+            Projection:
+              ProjectionType: ALL
+            ProvisionedThroughput:
+              ReadCapacityUnits: 5
+              WriteCapacityUnits: 5
+        ProvisionedThroughput:
+          ReadCapacityUnits: 5
+          WriteCapacityUnits: 5
+        StreamSpecification:
+          StreamViewType: NEW_AND_OLD_IMAGES
+
+    # SNS Topics
+    AppointmentTopicPE:
+      Type: AWS::SNS::Topic
+      Properties:
+        TopicName: ${self:service}-sns-pe-${self:provider.stage}
+        DisplayName: Medical Appointments Peru
+
+    AppointmentTopicCL:
+      Type: AWS::SNS::Topic
+      Properties:
+        TopicName: ${self:service}-sns-cl-${self:provider.stage}
+        DisplayName: Medical Appointments Chile
+
+    # SQS Queues
+    AppointmentQueuePE:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:service}-appointments-pe-${self:provider.stage}
+        VisibilityTimeout: 60
+        MessageRetentionPeriod: 1209600
+        RedrivePolicy:
+          deadLetterTargetArn: !GetAtt AppointmentDLQPE.Arn
+          maxReceiveCount: 3
+
+    AppointmentQueueCL:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:service}-appointments-cl-${self:provider.stage}
+        VisibilityTimeout: 60
+        MessageRetentionPeriod: 1209600
+        RedrivePolicy:
+          deadLetterTargetArn: !GetAtt AppointmentDLQCL.Arn
+          maxReceiveCount: 3
+
+    ConfirmationQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:service}-confirmations-${self:provider.stage}
+        VisibilityTimeout: 30
+        MessageRetentionPeriod: 1209600
+
+    # Dead Letter Queues
+    AppointmentDLQPE:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:service}-appointments-dlq-pe-${self:provider.stage}
+        MessageRetentionPeriod: 1209600
+
+    AppointmentDLQCL:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: ${self:service}-appointments-dlq-cl-${self:provider.stage}
+        MessageRetentionPeriod: 1209600
+
+    # SNS Subscriptions
+    AppointmentSubscriptionPE:
+      Type: AWS::SNS::Subscription
+      Properties:
+        Protocol: sqs
+        TopicArn: !Ref AppointmentTopicPE
+        Endpoint: !GetAtt AppointmentQueuePE.Arn
+        RawMessageDelivery: true
+
+    AppointmentSubscriptionCL:
+      Type: AWS::SNS::Subscription
+      Properties:
+        Protocol: sqs
+        TopicArn: !Ref AppointmentTopicCL
+        Endpoint: !GetAtt AppointmentQueueCL.Arn
+        RawMessageDelivery: true
+
+    # SQS Queue Policies
+    AppointmentQueuePolicyPE:
+      Type: AWS::SQS::QueuePolicy
+      Properties:
+        Queues:
+          - !Ref AppointmentQueuePE
+        PolicyDocument:
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: sns.amazonaws.com
+              Action: sqs:SendMessage
+              Resource: !GetAtt AppointmentQueuePE.Arn
+              Condition:
+                ArnEquals:
+                  aws:SourceArn: !Ref AppointmentTopicPE
+
+    AppointmentQueuePolicyCL:
+      Type: AWS::SQS::QueuePolicy
+      Properties:
+        Queues:
+          - !Ref AppointmentQueueCL
+        PolicyDocument:
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: sns.amazonaws.com
+              Action: sqs:SendMessage
+              Resource: !GetAtt AppointmentQueueCL.Arn
+              Condition:
+                ArnEquals:
+                  aws:SourceArn: !Ref AppointmentTopicCL
+
+    # EventBridge
+    AppointmentEventBus:
+      Type: AWS::Events::EventBus
+      Properties:
+        Name: ${self:provider.environment.EVENT_BUS_NAME}
+
+    AppointmentEventRule:
+      Type: AWS::Events::Rule
+      Properties:
+        Name: ${self:service}-confirmation-rule-${self:provider.stage}
+        EventBusName: !Ref AppointmentEventBus
+        EventPattern:
+          source:
+            - appointment.service
+          detail-type:
+            - AppointmentConfirmed
+        State: ENABLED
+        Targets:
+          - Arn: !GetAtt ConfirmationQueue.Arn
+            Id: confirmation-queue-target
+
+    ConfirmationQueuePolicy:
+      Type: AWS::SQS::QueuePolicy
+      Properties:
+        Queues:
+          - !Ref ConfirmationQueue
+        PolicyDocument:
+          Statement:
+            - Effect: Allow
+              Principal:
+                Service: events.amazonaws.com
+              Action: sqs:SendMessage
+              Resource: !GetAtt ConfirmationQueue.Arn
+              Condition:
+                ArnEquals:
+                  aws:SourceArn: !GetAtt AppointmentEventRule.Arn
+
+    # RDS MySQL Databases
+    MySQLDatabasePE:
+      Type: AWS::RDS::DBInstance
+      Properties:
+        DBInstanceIdentifier: ${self:service}-mysql-pe-${self:provider.stage}
+        DBInstanceClass: db.t3.micro
+        Engine: mysql
+        EngineVersion: '5.7.44'
+        MasterUsername: admin
+        MasterUserPassword: Admin123!
+        AllocatedStorage: 20
+        StorageType: gp2
+        BackupRetentionPeriod: 7
+        DeletionProtection: false
+        DBName: appointments_pe
+        VPCSecurityGroups:
+          - !Ref MySQLSecurityGroup
+        DBSubnetGroupName: !Ref MySQLSubnetGroup
+        PubliclyAccessible: true
+        Tags:
+          - Key: Name
+            Value: ${self:service}-mysql-pe-${self:provider.stage}
+          - Key: Environment
+            Value: ${self:provider.stage}
+
+    MySQLDatabaseCL:
+      Type: AWS::RDS::DBInstance
+      Properties:
+        DBInstanceIdentifier: ${self:service}-mysql-cl-${self:provider.stage}
+        DBInstanceClass: db.t3.micro
+        Engine: mysql
+        EngineVersion: '5.7.44'
+        MasterUsername: admin
+        MasterUserPassword: Admin123!
+        AllocatedStorage: 20
+        StorageType: gp2
+        BackupRetentionPeriod: 7
+        DeletionProtection: false
+        DBName: appointments_cl
+        VPCSecurityGroups:
+          - !Ref MySQLSecurityGroup
+        DBSubnetGroupName: !Ref MySQLSubnetGroup
+        PubliclyAccessible: true
+        Tags:
+          - Key: Name
+            Value: ${self:service}-mysql-cl-${self:provider.stage}
+          - Key: Environment
+            Value: ${self:provider.stage}
+
+    # VPC Infrastructure
+    MySQLVPC:
+      Type: AWS::EC2::VPC
+      Properties:
+        CidrBlock: 10.0.0.0/16
+        EnableDnsHostnames: true
+        EnableDnsSupport: true
+        Tags:
+          - Key: Name
+            Value: ${self:service}-vpc-${self:provider.stage}
+
+    MySQLSubnet1:
+      Type: AWS::EC2::Subnet
+      Properties:
+        VpcId: !Ref MySQLVPC
+        CidrBlock: 10.0.1.0/24
+        AvailabilityZone: ${self:provider.region}a
+        MapPublicIpOnLaunch: true
+        Tags:
+          - Key: Name
+            Value: ${self:service}-subnet-1-${self:provider.stage}
+
+    MySQLSubnet2:
+      Type: AWS::EC2::Subnet
+      Properties:
+        VpcId: !Ref MySQLVPC
+        CidrBlock: 10.0.2.0/24
+        AvailabilityZone: ${self:provider.region}b
+        MapPublicIpOnLaunch: true
+        Tags:
+          - Key: Name
+            Value: ${self:service}-subnet-2-${self:provider.stage}
+
+    MySQLSubnetGroup:
+      Type: AWS::RDS::DBSubnetGroup
+      Properties:
+        DBSubnetGroupDescription: Subnet group for MySQL databases
+        SubnetIds:
+          - !Ref MySQLSubnet1
+          - !Ref MySQLSubnet2
+        Tags:
+          - Key: Name
+            Value: ${self:service}-subnet-group-${self:provider.stage}
+
+    MySQLSecurityGroup:
+      Type: AWS::EC2::SecurityGroup
+      Properties:
+        GroupDescription: Security group for MySQL databases
+        VpcId: !Ref MySQLVPC
+        SecurityGroupIngress:
+          - IpProtocol: tcp
+            FromPort: 3306
+            ToPort: 3306
+            CidrIp: 0.0.0.0/0
+        Tags:
+          - Key: Name
+            Value: ${self:service}-mysql-sg-${self:provider.stage}
+
+    MySQLInternetGateway:
+      Type: AWS::EC2::InternetGateway
+      Properties:
+        Tags:
+          - Key: Name
+            Value: ${self:service}-igw-${self:provider.stage}
+
+    MySQLInternetGatewayAttachment:
+      Type: AWS::EC2::VPCGatewayAttachment
+      Properties:
+        VpcId: !Ref MySQLVPC
+        InternetGatewayId: !Ref MySQLInternetGateway
+
+    MySQLRouteTable:
+      Type: AWS::EC2::RouteTable
+      Properties:
+        VpcId: !Ref MySQLVPC
+        Tags:
+          - Key: Name
+            Value: ${self:service}-rt-${self:provider.stage}
+
+    MySQLDefaultRoute:
+      Type: AWS::EC2::Route
+      DependsOn: MySQLInternetGatewayAttachment
+      Properties:
+        RouteTableId: !Ref MySQLRouteTable
+        DestinationCidrBlock: 0.0.0.0/0
+        GatewayId: !Ref MySQLInternetGateway
+
+    MySQLSubnet1RouteTableAssociation:
+      Type: AWS::EC2::SubnetRouteTableAssociation
+      Properties:
+        SubnetId: !Ref MySQLSubnet1
+        RouteTableId: !Ref MySQLRouteTable
+
+    MySQLSubnet2RouteTableAssociation:
+      Type: AWS::EC2::SubnetRouteTableAssociation
+      Properties:
+        SubnetId: !Ref MySQLSubnet2
+        RouteTableId: !Ref MySQLRouteTable
+

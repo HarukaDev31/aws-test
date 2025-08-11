@@ -1,0 +1,307 @@
+openapi: 3.0.3
+info:
+  title: Medical Appointments System API
+  description: |
+    Sistema de agendamiento de citas médicas para pacientes asegurados.
+    Permite crear y consultar citas médicas con procesamiento automático por país.
+  version: 1.0.0
+  contact:
+    name: Medical Appointments Team
+    email: support@medical-appointments.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: https://t4jb4busu8.execute-api.us-east-1.amazonaws.com/prod
+    description: Production server
+  - url: https://t4jb4busu8.execute-api.us-east-1.amazonaws.com/dev
+    description: Development server
+
+tags:
+  - name: Appointments
+    description: Operaciones relacionadas con citas médicas
+  - name: Health
+    description: Endpoints de salud del sistema
+
+paths:
+  /appointments:
+    post:
+      tags:
+        - Appointments
+      summary: Crear nueva cita médica
+      description: |
+        Crea una nueva cita médica para un paciente asegurado.
+        El sistema procesará automáticamente la cita según el país especificado.
+      operationId: createAppointment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAppointmentRequest'
+            examples:
+              peru:
+                summary: Cita para Perú
+                value:
+                  insuredId: "00123"
+                  scheduleId: 100
+                  countryISO: "PE"
+              chile:
+                summary: Cita para Chile
+                value:
+                  insuredId: "00126"
+                  scheduleId: 200
+                  countryISO: "CL"
+      responses:
+        '201':
+          description: Cita creada exitosamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateAppointmentResponse'
+        '400':
+          description: Datos de entrada inválidos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationError'
+        '500':
+          description: Error interno del servidor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+
+  /appointments/insured/{insuredId}:
+    get:
+      tags:
+        - Appointments
+      summary: Consultar citas por asegurado
+      description: Obtiene todas las citas médicas de un paciente asegurado específico
+      operationId: getAppointmentsByInsured
+      parameters:
+        - name: insuredId
+          in: path
+          required: true
+          description: ID del paciente asegurado
+          schema:
+            type: string
+            pattern: '^[0-9]+$'
+            example: "00123"
+      responses:
+        '200':
+          description: Lista de citas encontradas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppointmentsListResponse'
+        '400':
+          description: ID de asegurado inválido
+        '404':
+          description: No se encontraron citas para el asegurado
+        '500':
+          description: Error interno del servidor
+
+  /health:
+    get:
+      tags:
+        - Health
+      summary: Verificar salud del sistema
+      description: Endpoint para verificar que el sistema esté funcionando correctamente
+      operationId: healthCheck
+      responses:
+        '200':
+          description: Sistema funcionando correctamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+components:
+  schemas:
+    CreateAppointmentRequest:
+      type: object
+      required:
+        - insuredId
+        - scheduleId
+        - countryISO
+      properties:
+        insuredId:
+          type: string
+          description: ID único del paciente asegurado
+          pattern: '^[0-9]+$'
+          example: "00123"
+        scheduleId:
+          type: integer
+          description: ID del horario médico disponible
+          minimum: 100
+          maximum: 999
+          example: 100
+        countryISO:
+          type: string
+          description: Código ISO del país (PE para Perú, CL para Chile)
+          enum: [PE, CL]
+          example: "PE"
+      additionalProperties: false
+
+    CreateAppointmentResponse:
+      type: object
+      properties:
+        message:
+          type: string
+          description: Mensaje de confirmación
+          example: "El agendamiento está en proceso"
+        appointment:
+          $ref: '#/components/schemas/Appointment'
+
+    Appointment:
+      type: object
+      properties:
+        appointmentId:
+          type: string
+          description: ID único de la cita
+          format: uuid
+          example: "c5c7b55f-a228-483e-892d-d5cab55254fc"
+        insuredId:
+          type: string
+          description: ID del paciente asegurado
+          example: "00123"
+        scheduleId:
+          type: integer
+          description: ID del horario médico
+          example: 100
+        countryISO:
+          type: string
+          description: Código ISO del país
+          example: "PE"
+        status:
+          type: string
+          description: Estado actual de la cita
+          enum: [pending, completed, cancelled]
+          example: "pending"
+        createdAt:
+          type: string
+          description: Fecha y hora de creación
+          format: date-time
+          example: "2025-08-11T03:22:33.881Z"
+        updatedAt:
+          type: string
+          description: Fecha y hora de última actualización
+          format: date-time
+          example: "2025-08-11T03:22:35.033Z"
+
+    AppointmentsListResponse:
+      type: object
+      properties:
+        insuredId:
+          type: string
+          description: ID del paciente asegurado
+          example: "00123"
+        appointments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Appointment'
+        total:
+          type: integer
+          description: Total de citas encontradas
+          example: 2
+
+    ValidationError:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Descripción del error de validación
+          example: "Validation failed"
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              target:
+                type: object
+                description: Objeto que falló la validación
+              property:
+                type: string
+                description: Propiedad que falló la validación
+              constraints:
+                type: object
+                description: Restricciones que no se cumplieron
+
+    ServerError:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Descripción del error del servidor
+          example: "Internal server error"
+        message:
+          type: string
+          description: Mensaje detallado del error
+        timestamp:
+          type: string
+          description: Fecha y hora del error
+          format: date-time
+
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          description: Estado del sistema
+          enum: [healthy, unhealthy]
+          example: "healthy"
+        timestamp:
+          type: string
+          description: Fecha y hora de la verificación
+          format: date-time
+          example: "2025-08-11T03:22:35.033Z"
+        version:
+          type: string
+          description: Versión de la API
+          example: "1.0.0"
+        services:
+          type: object
+          description: Estado de los servicios del sistema
+          properties:
+            dynamodb:
+              type: string
+              enum: [healthy, unhealthy]
+            sns:
+              type: string
+              enum: [healthy, unhealthy]
+            sqs:
+              type: string
+              enum: [healthy, unhealthy]
+            eventbridge:
+              type: string
+              enum: [healthy, unhealthy]
+            mysql:
+              type: string
+              enum: [healthy, unhealthy]
+
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: API Key para autenticación
+
+security:
+  - ApiKeyAuth: []
+
+  examples:
+    CreateAppointmentRequest:
+      peru:
+        summary: Cita para Perú
+        value:
+          insuredId: "00123"
+          scheduleId: 100
+          countryISO: "PE"
+      chile:
+        summary: Cita para Chile
+        value:
+          insuredId: "00126"
+          scheduleId: 200
+          countryISO: "CL"
