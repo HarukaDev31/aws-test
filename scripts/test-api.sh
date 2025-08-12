@@ -2,7 +2,7 @@
 
 # Script para probar los endpoints
 
-API_URL="https://1zzb0rcleg.execute-api.us-east-1.amazonaws.com/prod"
+API_URL="https://31zfbhspv4.execute-api.us-east-1.amazonaws.com/dev"
 # Crear cita
 echo "Creating appointment..."
 curl -X POST "$API_URL/appointments" \

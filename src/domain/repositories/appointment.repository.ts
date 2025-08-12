@@ -1,5 +1,4 @@
-// src/domain/repositories/appointment.repository.ts
-import { Appointment } from '../entities/appointment.entity';
+import { Appointment } from '../models/appointment.entity';
 
 export interface IAppointmentRepository {
   save(appointment: Appointment): Promise<void>;

@@ -5,8 +5,6 @@ import { GetAppointmentsByInsuredUseCase } from '../../../application/use_cases/
 import { ConfirmAppointmentUseCase } from '../../../application/use_cases/confirm-appointment.use-case';
 import { DynamoDBAppointmentRepository } from '../../../infrastructure/db/dynamodb/dynamodb-appointment.repository';
 import { AWSNotificationService } from '../../../infrastructure/messaging/aws-notification.service';
-// Los siguientes imports pueden causar errores si el archivo no existe o está mal referenciado.
-// Asegúrate de que '../../../application/dto/appointment.dto' existe y exporta correctamente los DTOs.
 import { CreateAppointmentDto, AppointmentResponseDto } from '../../../application/dto/appointment.dto';
 import { AppointmentRequest } from '../../../domain/models/appointment-request.vo';
 import { AppointmentConfirmation } from '../../../domain/models/appointment-confirmation.vo';
@@ -23,7 +21,6 @@ const notificationService = new AWSNotificationService();
 // POST /appointments
 export const createAppointment: APIGatewayProxyHandler = async (event) => {
   try {
-    // Parse and validate request body
     if (!event.body) {
       return HttpResponse.badRequest('Request body is required');
     }
@@ -37,14 +34,14 @@ export const createAppointment: APIGatewayProxyHandler = async (event) => {
       return HttpResponse.badRequest('Validation failed', validationErrors);
     }
 
-    // Create appointment request value object
+
     const request = new AppointmentRequest(
       dto.insuredId,
       dto.scheduleId,
       dto.countryISO
     );
 
-    // Execute use case
+
     const createAppointmentUseCase = new CreateAppointmentUseCase(
       appointmentRepository,
       notificationService

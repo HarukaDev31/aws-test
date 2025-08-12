@@ -3,7 +3,7 @@ import { Appointment, CountryISO, AppointmentStatus } from '../../domain/models/
 
 export class CreateAppointmentDto {
   @IsString()
-  @Length(1, 50)
+  @Length(1, 5)
   insuredId: string;
 
   @IsNumber()

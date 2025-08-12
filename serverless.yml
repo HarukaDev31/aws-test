@@ -7,22 +7,26 @@ provider:
   stage: ${opt:stage, 'dev'}
   region: ${opt:region, 'us-east-1'}
   environment:
+    STAGE: ${self:provider.stage}
     APPOINTMENTS_TABLE: ${self:service}-appointments-${self:provider.stage}
     SNS_TOPIC_PE_ARN: !Ref AppointmentTopicPE
     SNS_TOPIC_CL_ARN: !Ref AppointmentTopicCL
     SQS_PE_URL: !Ref AppointmentQueuePE
     SQS_CL_URL: !Ref AppointmentQueueCL
     SQS_CONFIRMATION_URL: !Ref ConfirmationQueue
-    EVENT_BUS_NAME: medical-appointments-v4-event-bus-${self:provider.stage}
-    MYSQL_HOST_PE: medical-appointments-v4-mysql-pe-prod.cy16w0gw05bw.us-east-1.rds.amazonaws.com
-    MYSQL_DATABASE_PE: appointments_pe
-    MYSQL_USER_PE: admin
-    MYSQL_PASSWORD_PE: Admin123!
-    MYSQL_HOST_CL: medical-appointments-v4-mysql-cl-prod.cy16w0gw05bw.us-east-1.rds.amazonaws.com
-    MYSQL_DATABASE_CL: appointments_cl
-    MYSQL_USER_CL: admin
-    MYSQL_PASSWORD_CL: Admin123!
-
+    EVENT_BUS_NAME: ${self:service}-event-bus-${self:provider.stage}
+    
+    # RDS configuración dinámica (se sobrescribe con .env si existe)
+    MYSQL_HOST_PE: ${env:MYSQL_HOST_PE, '${self:service}-mysql-pe-${self:provider.stage}.cy16w0gw05bw.us-east-1.rds.amazonaws.com'}
+    MYSQL_DATABASE_PE: ${env:MYSQL_DATABASE_PE, 'appointments_pe_${self:provider.stage}'}
+    MYSQL_USER_PE: ${env:MYSQL_USER_PE, 'admin'}
+    MYSQL_PASSWORD_PE: ${env:MYSQL_PASSWORD_PE, 'Admin123!'}
+    MYSQL_HOST_CL: ${env:MYSQL_HOST_CL, '${self:service}-mysql-cl-${self:provider.stage}.cy16w0gw05bw.us-east-1.rds.amazonaws.com'}
+    MYSQL_DATABASE_CL: ${env:MYSQL_DATABASE_CL, 'appointments_cl_${self:provider.stage}'}
+    MYSQL_USER_CL: ${env:MYSQL_USER_CL, 'admin'}
+    MYSQL_PASSWORD_CL: ${env:MYSQL_PASSWORD_CL, 'Admin123!'}
+    LOG_LEVEL: ${env:LOG_LEVEL, 'INFO'}
+  
   iamRoleStatements:
     - Effect: Allow
       Action:
@@ -67,7 +71,7 @@ plugins:
 
 custom:
   dotenv:
-    path: .env
+    path: .env.${self:provider.stage}
     include:
       - MYSQL_HOST_PE
       - MYSQL_DATABASE_PE
@@ -80,7 +84,6 @@ custom:
       - LOG_LEVEL
     exclude:
       - AWS_REGION
-  
   esbuild:
     bundle: true
     minify: false

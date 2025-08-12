@@ -28,7 +28,7 @@ export class MySQLScheduleRepository implements IScheduleRepository {
   async findById(scheduleId: number): Promise<Schedule | null> {
     const conn = await this.getConnection();
     const [rows] = await conn.execute<RowDataPacket[]>(
-      'SELECT * FROM schedules WHERE schedule_id = ?',
+      'SELECT * FROM schedules WHERE id = ?',
       [scheduleId]
     );
 
@@ -38,11 +38,11 @@ export class MySQLScheduleRepository implements IScheduleRepository {
 
     const row = rows[0];
     return new Schedule(
-      row.schedule_id,
+      row.id,
       row.center_id,
       row.specialty_id,
       row.medic_id,
-      row.date, 
+      row.appointment_date, 
       row.is_available
     );
   }
@@ -66,7 +66,7 @@ export class MySQLScheduleRepository implements IScheduleRepository {
 
     // Update schedule availability
     await conn.execute(
-      'UPDATE schedules SET is_available = 0 WHERE schedule_id = ?',
+      'UPDATE schedules SET is_available = 0 WHERE id = ?',
       [appointment.scheduleId]
     );
   }

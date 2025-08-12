@@ -61,6 +61,3 @@ export enum AppointmentStatus {
     }
   }
   
-
-  
-  // src/domain/value-objects/
